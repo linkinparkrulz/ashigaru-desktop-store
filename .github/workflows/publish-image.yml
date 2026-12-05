@@ -1,0 +1,254 @@
+name: Publish image
+
+# Builds the image the Umbrel app and the Archipelago manifest run, from the StartOS
+# package's release, and opens a pull request here that pins it.
+#
+# Daily, it looks for the newest release tag (v<ashigaru>_<revision>) of
+# Start9-Community/ashigaru-desktop-startos, which that repository tags when a change
+# reaches the Start9 Community registry. If the Umbrel app is not on it yet, it builds
+# that tag's Dockerfile with image/Dockerfile on top (image/docker-bake.hcl), checks
+# that the desktop starts and asks for its login, pushes
+# ghcr.io/<owner>/ashigaru-desktop:<ashigaru>-<revision>, and opens the pull request
+# image/<ashigaru>-<revision> (.github/scripts/pin_image.py). Merging it is what
+# releases the update to Umbrel.
+#
+# Before building, the release must be on Start9-Community's main, install the
+# Ashigaru version its tag names, and pin the release signer below. The package's
+# own build then verifies the release signature and checksums.
+#
+# The first push creates the package as private: make it public once (the package's
+# settings, "Change visibility"), or Umbrel and Archipelago cannot pull it.
+#
+# Pull requests are opened with the default GITHUB_TOKEN. If the repository does not
+# allow GitHub Actions to create pull requests (Settings, Actions, General), it opens
+# an issue with a link instead.
+
+on:
+  schedule:
+    - cron: '47 9 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: A Start9-Community release tag to publish, e.g. v1.5.1_0 (empty for the newest)
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: publish-image
+  cancel-in-progress: false
+
+env:
+  PACKAGE_REPO: Start9-Community/ashigaru-desktop-startos
+  # Notification address of the Ashigaru Desktop release-signing BIP47 payment code.
+  # A release signed by any other key is not built until this is changed by hand.
+  SIGNER: 1K8CDoBYWBuaeAhejLAk5hiACAgbbPnDCJ
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: write
+      issues: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Find the release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag=$(git ls-remote --tags --refs "https://github.com/${PACKAGE_REPO}" \
+              | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+_[0-9]+$' | sort -V | tail -n 1)
+          fi
+          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)_([0-9]+)$ ]]; then
+            echo "::error::'$tag' is not a release tag (v<ashigaru>_<revision>, e.g. v1.5.1_0)"
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          revision="${BASH_REMATCH[2]}"
+          image="ghcr.io/${OWNER,,}/ashigaru-desktop"
+          image_tag="${version}-${revision}"
+          branch="image/${image_tag}"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "revision=$revision"
+            echo "image=$image"
+            echo "image_tag=$image_tag"
+            echo "branch=$branch"
+          } >> "$GITHUB_OUTPUT"
+
+          pinned=$(sed -n 's|^    image: .*/ashigaru-desktop:\([^@]*\)@.*|\1|p' ashigaru-desktop/docker-compose.yml)
+          if [ "$pinned" = "$image_tag" ]; then
+            echo "The Umbrel app already runs $image_tag."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif gh api "repos/${GITHUB_REPOSITORY}/branches/${branch}" --silent 2> /dev/null; then
+            echo "Branch $branch already exists: its pull request is waiting."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Publishing $tag as $image:$image_tag (the Umbrel app runs ${pinned:-nothing yet})."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout the package release
+        if: steps.release.outputs.skip == 'false'
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.PACKAGE_REPO }}
+          ref: refs/tags/${{ steps.release.outputs.tag }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the release
+        id: source
+        if: steps.release.outputs.skip == 'false'
+        working-directory: source
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+          REVISION: ${{ steps.release.outputs.revision }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main || fail "$TAG is not on ${PACKAGE_REPO}'s main"
+          [ "$(sed -n 's/^ARG ASHIGARU_VERSION=//p' Dockerfile)" = "$VERSION" ] \
+            || fail "$TAG does not install Ashigaru $VERSION"
+          [ "$(sed -n 's/^ARG ASHIGARU_SIGNER=//p' Dockerfile)" = "$SIGNER" ] \
+            || fail "$TAG pins a different release signer; confirm the new key out of band before changing SIGNER here"
+          grep -q "version: '${VERSION}:${REVISION}'" startos/versions/current.ts \
+            || fail "$TAG's startos/versions/current.ts is not ${VERSION}:${REVISION}"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        if: steps.release.outputs.skip == 'false'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: steps.release.outputs.skip == 'false'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build
+        if: steps.release.outputs.skip == 'false'
+        env:
+          SOURCE: source
+          IMAGE: ${{ steps.release.outputs.image }}
+          TAG: ${{ steps.release.outputs.image_tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+          REVISION: ${{ steps.source.outputs.commit }}
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: docker buildx bake -f image/docker-bake.hcl --load image
+
+      - name: Check that the desktop starts
+        if: steps.release.outputs.skip == 'false'
+        env:
+          REF: ${{ steps.release.outputs.image }}:${{ steps.release.outputs.image_tag }}
+        run: |
+          # Without PASSWORD the entrypoint must refuse at once (exit 1), not start the desktop
+          status=0
+          timeout 60 docker run --rm "$REF" > /dev/null 2>&1 || status=$?
+          if [ "$status" != 1 ]; then
+            echo "::error::Without PASSWORD the image should exit 1 at once; it exited $status"
+            exit 1
+          fi
+          docker run -d --name desktop -e PASSWORD=smoke-test -p 3000:3000 --shm-size 1g "$REF"
+          for _ in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/ || true)
+            if [ "$code" = 401 ]; then
+              authed=$(curl -s -o /dev/null -w '%{http_code}' -u ashigaru:smoke-test http://localhost:3000/ || true)
+              [ "$authed" = 200 ] && { echo "Login required, and accepted: $code then $authed"; exit 0; }
+            fi
+            sleep 3
+          done
+          docker logs desktop | tail -n 50
+          echo "::error::The desktop did not come up behind its login on port 3000"
+          exit 1
+
+      - name: Push
+        id: push
+        if: steps.release.outputs.skip == 'false'
+        env:
+          SOURCE: source
+          IMAGE: ${{ steps.release.outputs.image }}
+          TAG: ${{ steps.release.outputs.image_tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+          REVISION: ${{ steps.source.outputs.commit }}
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          docker buildx bake -f image/docker-bake.hcl --push --metadata-file "$RUNNER_TEMP/bake.json" image
+          digest=$(jq -r '.image["containerimage.digest"]' "$RUNNER_TEMP/bake.json")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest in the bake metadata"; exit 1; }
+          echo "reference=${IMAGE}:${TAG}@${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Open the pull request
+        if: steps.release.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFERENCE: ${{ steps.push.outputs.reference }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+          REVISION: ${{ steps.release.outputs.revision }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+          IMAGE_TAG: ${{ steps.release.outputs.image_tag }}
+        run: |
+          python3 -I .github/scripts/pin_image.py "$REFERENCE" "$VERSION" "$REVISION"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -b "$BRANCH"
+          git add ashigaru-desktop archipelago
+          git commit -m "Ashigaru Desktop ${VERSION} (${IMAGE_TAG})"
+          git push origin "$BRANCH"
+
+          cat > "$RUNNER_TEMP/body.md" <<EOF
+          Pins the image built from [${PACKAGE_REPO} \`${TAG}\`](https://github.com/${PACKAGE_REPO}/tree/${TAG}), [Ashigaru Desktop ${VERSION}](https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v${VERSION}):
+
+          \`\`\`
+          ${REFERENCE}
+          \`\`\`
+
+          The build verified the release signature and checksums, and the image started and asked for its login.
+
+          - [ ] Write \`releaseNotes\` in \`ashigaru-desktop/umbrel-app.yml\`: what a user notices, then the link.
+          - [ ] The image's package on GHCR is public (needed once, after the first push).
+          - [ ] Installed or updated on an x86_64 Umbrel: the desktop opens over HTTPS, asks for its login, and a wallet opens.
+
+          Merging releases the update to every Umbrel that added this store. For Archipelago, copy \`archipelago/ashigaru-desktop/manifest.yml\` to the node (\`archipelago/README.md\`).
+          EOF
+
+          title="Ashigaru Desktop ${VERSION} (${IMAGE_TAG})"
+          if ! gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"; then
+            {
+              echo "GitHub Actions may not open pull requests here. [Open it](https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1) from \`${BRANCH}\`."
+              echo
+              cat "$RUNNER_TEMP/body.md"
+            } > "$RUNNER_TEMP/issue.md"
+            gh issue create --title "$title" --body-file "$RUNNER_TEMP/issue.md"
+          fi
+
+      - name: Summary
+        if: steps.release.outputs.skip == 'false'
+        env:
+          REFERENCE: ${{ steps.push.outputs.reference }}
+        run: |
+          {
+            echo "### Published"
+            echo
+            echo '```'
+            echo "$REFERENCE"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
