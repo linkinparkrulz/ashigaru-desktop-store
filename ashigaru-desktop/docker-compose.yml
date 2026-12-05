@@ -7,7 +7,7 @@ services:
   web:
     # Built by this store (.github/workflows/publish-image.yml) from the StartOS package's release: the signed
     # Ashigaru Linux release inside a LinuxServer Selkies desktop. x86_64 only; refuses to start without PASSWORD.
-    image: ghcr.io/linkinparkrulz/ashigaru-desktop:IMAGE_TAG@sha256:IMAGE_DIGEST
+    image: ghcr.io/linkinparkrulz/ashigaru-desktop:1.5.1-0@sha256:cc2dd3743ec4971bc5581992a97a45ee012e431815de53ef4db15eff1c2119a5
     restart: on-failure
     # Chromium-style shared memory for the X server and the stream encoder; the default 64 MB stalls the desktop
     shm_size: "1gb"
