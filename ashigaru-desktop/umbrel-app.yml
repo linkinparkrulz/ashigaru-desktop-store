@@ -29,7 +29,7 @@ description: >-
 
 
   Updates come as new versions of this app; the wallet's own update check is turned off.
-releaseNotes: ""
+releaseNotes: "Ashigaru Desktop 1.5.1. Release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v1.5.1"
 developer: Ashigaru
 website: https://ashigaru.rs
 dependencies: []
