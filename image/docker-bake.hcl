@@ -11,19 +11,20 @@ variable "TAG" { default = "dev" }
 variable "VERSION" { default = "" }
 variable "REVISION" { default = "" }
 variable "REPOSITORY_URL" { default = "https://github.com/linkinparkrulz/ashigaru-desktop-store" }
+# linux/amd64, and linux/arm64 too once the package release builds for aarch64 (publish-image.yml decides)
+variable "PLATFORMS" { default = "linux/amd64" }
 
 target "source" {
   context    = SOURCE
   dockerfile = "Dockerfile"
-  # x86_64 only: upstream publishes a Linux build for x86_64 alone
-  platforms = ["linux/amd64"]
+  platforms  = split(",", PLATFORMS)
 }
 
 target "image" {
   context    = "image"
   dockerfile = "Dockerfile"
   contexts   = { source = "target:source" }
-  platforms  = ["linux/amd64"]
+  platforms  = split(",", PLATFORMS)
   tags       = ["${IMAGE}:${TAG}"]
   labels = {
     "org.opencontainers.image.title"       = "Ashigaru Desktop"

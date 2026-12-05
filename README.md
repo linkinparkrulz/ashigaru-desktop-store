@@ -15,8 +15,9 @@ Requirements:
 
 - **umbrelOS 2.0 or later.** The app opens over HTTPS (the desktop's video stream needs a secure context in the
   browser), which older umbrelOS cannot do.
-- **An x86_64 Umbrel** (Umbrel Home or a PC). Ashigaru publishes no Linux build for ARM, so a Raspberry Pi will
-  not run it.
+- **An x86_64 Umbrel** (Umbrel Home or a PC), until the image is also built for arm64 (Raspberry Pi 4/5). That
+  happens on its own with the first Ashigaru release that ships a Linux aarch64 AppImage: the StartOS package then
+  builds for both, and so does **Publish image**.
 
 The desktop has its own login on top of Umbrel's: user `ashigaru`, and a password Umbrel generates and shows on
 the app's page. It holds hot wallets, so lock them when you are done.

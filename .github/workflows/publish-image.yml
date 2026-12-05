@@ -16,6 +16,10 @@ name: Publish image
 # Ashigaru version its tag names, and pin the release signer below. The package's
 # own build then verifies the release signature and checksums.
 #
+# The image is linux/amd64, and also linux/arm64 once the package release builds for
+# aarch64 (its Dockerfile takes TARGETARCH and its manifest lists aarch64). arm64 is
+# built and checked under QEMU emulation.
+#
 # The first push creates the package as private: make it public once (the package's
 # settings, "Change visibility"), or Umbrel and Archipelago cannot pull it.
 #
@@ -130,6 +134,23 @@ jobs:
           grep -q "version: '${VERSION}:${REVISION}'" startos/versions/current.ts \
             || fail "$TAG's startos/versions/current.ts is not ${VERSION}:${REVISION}"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # Arm too once the package builds for it: its Dockerfile then fetches the AppImage of
+          # the architecture being built, and its manifest lists aarch64. Both or neither.
+          arm_docker=$(grep -c '^ARG TARGETARCH$' Dockerfile || true)
+          arm_manifest=$(grep -c "'aarch64'" startos/manifest/index.ts || true)
+          if [ "$arm_docker" != 0 ] && [ "$arm_manifest" != 0 ]; then
+            echo "platforms=linux/amd64,linux/arm64" >> "$GITHUB_OUTPUT"
+          elif [ "$arm_docker" = 0 ] && [ "$arm_manifest" = 0 ]; then
+            echo "platforms=linux/amd64" >> "$GITHUB_OUTPUT"
+          else
+            fail "$TAG's Dockerfile and manifest disagree about building for aarch64"
+          fi
+
+      - name: Set up QEMU
+        if: steps.release.outputs.skip == 'false' && contains(steps.source.outputs.platforms, 'arm64')
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
 
       - name: Set up Buildx
         if: steps.release.outputs.skip == 'false'
@@ -143,7 +164,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Build
+      # Each platform is built, loaded and started in turn (the Docker engine loads one platform
+      # at a time); the push below reuses these builds.
+      - name: Build and check that the desktop starts
         if: steps.release.outputs.skip == 'false'
         env:
           SOURCE: source
@@ -152,32 +175,41 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
           REVISION: ${{ steps.source.outputs.commit }}
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
-        run: docker buildx bake -f image/docker-bake.hcl --load image
-
-      - name: Check that the desktop starts
-        if: steps.release.outputs.skip == 'false'
-        env:
+          PLATFORMS: ${{ steps.source.outputs.platforms }}
           REF: ${{ steps.release.outputs.image }}:${{ steps.release.outputs.image_tag }}
         run: |
-          # Without PASSWORD the entrypoint must refuse at once (exit 1), not start the desktop
-          status=0
-          timeout 60 docker run --rm "$REF" > /dev/null 2>&1 || status=$?
-          if [ "$status" != 1 ]; then
-            echo "::error::Without PASSWORD the image should exit 1 at once; it exited $status"
-            exit 1
-          fi
-          docker run -d --name desktop -e PASSWORD=smoke-test -p 3000:3000 --shm-size 1g "$REF"
-          for _ in $(seq 1 60); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/ || true)
-            if [ "$code" = 401 ]; then
-              authed=$(curl -s -o /dev/null -w '%{http_code}' -u ashigaru:smoke-test http://localhost:3000/ || true)
-              [ "$authed" = 200 ] && { echo "Login required, and accepted: $code then $authed"; exit 0; }
+          check() {
+            local platform="$1" tries="$2" status=0
+            docker buildx bake -f image/docker-bake.hcl --load --set "*.platform=$platform" image
+            # Without PASSWORD the entrypoint must refuse at once (exit 1), not start the desktop
+            timeout 120 docker run --rm --platform "$platform" "$REF" > /dev/null 2>&1 || status=$?
+            if [ "$status" != 1 ]; then
+              echo "::error::$platform: without PASSWORD the image should exit 1 at once; it exited $status"
+              return 1
             fi
-            sleep 3
+            docker run -d --name desktop --platform "$platform" -e PASSWORD=smoke-test -p 3000:3000 --shm-size 1g "$REF"
+            for _ in $(seq 1 "$tries"); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/ || true)
+              if [ "$code" = 401 ]; then
+                authed=$(curl -s -o /dev/null -w '%{http_code}' -u ashigaru:smoke-test http://localhost:3000/ || true)
+                if [ "$authed" = 200 ]; then
+                  echo "$platform: login required, and accepted: $code then $authed"
+                  docker rm -f desktop > /dev/null
+                  return 0
+                fi
+              fi
+              sleep 3
+            done
+            docker logs desktop | tail -n 50
+            echo "::error::$platform: the desktop did not come up behind its login on port 3000"
+            return 1
+          }
+          IFS=, read -ra targets <<< "$PLATFORMS"
+          for platform in "${targets[@]}"; do
+            # Emulated arm64 starts several times slower
+            if [ "$platform" = linux/amd64 ]; then tries=60; else tries=200; fi
+            check "$platform" "$tries"
           done
-          docker logs desktop | tail -n 50
-          echo "::error::The desktop did not come up behind its login on port 3000"
-          exit 1
 
       - name: Push
         id: push
@@ -189,6 +221,7 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
           REVISION: ${{ steps.source.outputs.commit }}
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+          PLATFORMS: ${{ steps.source.outputs.platforms }}
         run: |
           docker buildx bake -f image/docker-bake.hcl --push --metadata-file "$RUNNER_TEMP/bake.json" image
           digest=$(jq -r '.image["containerimage.digest"]' "$RUNNER_TEMP/bake.json")
@@ -205,8 +238,11 @@ jobs:
           REVISION: ${{ steps.release.outputs.revision }}
           BRANCH: ${{ steps.release.outputs.branch }}
           IMAGE_TAG: ${{ steps.release.outputs.image_tag }}
+          PLATFORMS: ${{ steps.source.outputs.platforms }}
         run: |
-          python3 -I .github/scripts/pin_image.py "$REFERENCE" "$VERSION" "$REVISION"
+          arm64=""
+          case "$PLATFORMS" in *linux/arm64*) arm64="--arm64" ;; esac
+          python3 -I .github/scripts/pin_image.py "$REFERENCE" "$VERSION" "$REVISION" $arm64
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git checkout -b "$BRANCH"
@@ -221,11 +257,11 @@ jobs:
           ${REFERENCE}
           \`\`\`
 
-          The build verified the release signature and checksums, and the image started and asked for its login.
+          Platforms: \`${PLATFORMS}\`. The build verified the release signature and checksums, and the image started and asked for its login on each (arm64 under emulation).
 
           - [ ] Write \`releaseNotes\` in \`ashigaru-desktop/umbrel-app.yml\`: what a user notices, then the link.
           - [ ] The image's package on GHCR is public (needed once, after the first push).
-          - [ ] Installed or updated on an x86_64 Umbrel: the desktop opens over HTTPS, asks for its login, and a wallet opens.
+          - [ ] Installed or updated on an x86_64 Umbrel, and on an Arm one (Raspberry Pi, Umbrel Home) if arm64 is listed above: the desktop opens over HTTPS, asks for its login, and a wallet opens.
 
           Merging releases the update to every Umbrel that added this store. For Archipelago, copy \`archipelago/ashigaru-desktop/manifest.yml\` to the node (\`archipelago/README.md\`).
           EOF
