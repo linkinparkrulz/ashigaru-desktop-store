@@ -17,8 +17,11 @@ name: Publish image
 # own build then verifies the release signature and checksums.
 #
 # The image is linux/amd64, and also linux/arm64 once the package release builds for
-# aarch64 (its Dockerfile takes TARGETARCH and its manifest lists aarch64). arm64 is
-# built and checked under QEMU emulation.
+# aarch64 (its Dockerfile takes TARGETARCH and its manifest lists aarch64). Each platform
+# is built and checked on a runner of its own architecture, pushed by digest, and the
+# two are joined under the tag. Not under QEMU: the AppImage's header carries its magic
+# ("AI\x02") in bytes QEMU's binfmt handler requires to be zero, so an emulated build
+# cannot run the arm64 AppImage to extract it ("Exec format error").
 #
 # The first push creates the package as private: make it public once (the package's
 # settings, "Change visibility"), or Umbrel and Archipelago cannot pull it.
@@ -50,15 +53,22 @@ env:
   SIGNER: 1K8CDoBYWBuaeAhejLAk5hiACAgbbPnDCJ
 
 jobs:
-  publish:
+  prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
     permissions:
-      contents: write
-      packages: write
-      pull-requests: write
-      issues: write
-
+      contents: read
+    outputs:
+      skip: ${{ steps.release.outputs.skip }}
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      revision: ${{ steps.release.outputs.revision }}
+      image: ${{ steps.release.outputs.image }}
+      image_tag: ${{ steps.release.outputs.image_tag }}
+      branch: ${{ steps.release.outputs.branch }}
+      commit: ${{ steps.source.outputs.commit }}
+      platforms: ${{ steps.source.outputs.platforms }}
+      matrix: ${{ steps.source.outputs.matrix }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -139,106 +149,180 @@ jobs:
           arm_docker=$(grep -c '^ARG TARGETARCH$' Dockerfile || true)
           arm_manifest=$(grep -c "'aarch64'" startos/manifest/index.ts || true)
           if [ "$arm_docker" != 0 ] && [ "$arm_manifest" != 0 ]; then
-            echo "platforms=linux/amd64,linux/arm64" >> "$GITHUB_OUTPUT"
+            platforms=linux/amd64,linux/arm64
           elif [ "$arm_docker" = 0 ] && [ "$arm_manifest" = 0 ]; then
-            echo "platforms=linux/amd64" >> "$GITHUB_OUTPUT"
+            platforms=linux/amd64
           else
             fail "$TAG's Dockerfile and manifest disagree about building for aarch64"
           fi
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          # One build job per platform, each on a runner of that architecture
+          matrix=$(printf '%s\n' "${platforms//,/$'\n'}" | jq -Rc '{platform: ., runner: (if . == "linux/arm64" then "ubuntu-24.04-arm" else "ubuntu-24.04" end), name: sub("linux/"; "")}' | jq -sc '{include: .}')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU
-        if: steps.release.outputs.skip == 'false' && contains(steps.source.outputs.platforms, 'arm64')
-        uses: docker/setup-qemu-action@v3
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.skip == 'false'
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    env:
+      SOURCE: source
+      IMAGE: ${{ needs.prepare.outputs.image }}
+      TAG: ${{ needs.prepare.outputs.image_tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      REVISION: ${{ needs.prepare.outputs.commit }}
+      REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+      PLATFORMS: ${{ matrix.platform }}
+      REF: ${{ needs.prepare.outputs.image }}:${{ needs.prepare.outputs.image_tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # The commit the prepare job checked, not the tag again: a moved tag cannot swap the source
+      - name: Checkout the package release
+        uses: actions/checkout@v6
         with:
-          platforms: arm64
+          repository: ${{ env.PACKAGE_REPO }}
+          ref: ${{ needs.prepare.outputs.commit }}
+          path: source
+          persist-credentials: false
 
       - name: Set up Buildx
-        if: steps.release.outputs.skip == 'false'
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
-        if: steps.release.outputs.skip == 'false'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      # Each platform is built, loaded and started in turn (the Docker engine loads one platform
-      # at a time); the push below reuses these builds.
       - name: Build and check that the desktop starts
-        if: steps.release.outputs.skip == 'false'
-        env:
-          SOURCE: source
-          IMAGE: ${{ steps.release.outputs.image }}
-          TAG: ${{ steps.release.outputs.image_tag }}
-          VERSION: ${{ steps.release.outputs.version }}
-          REVISION: ${{ steps.source.outputs.commit }}
-          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
-          PLATFORMS: ${{ steps.source.outputs.platforms }}
-          REF: ${{ steps.release.outputs.image }}:${{ steps.release.outputs.image_tag }}
         run: |
-          check() {
-            local platform="$1" tries="$2" status=0
-            docker buildx bake -f image/docker-bake.hcl --load --set "*.platform=$platform" image
-            # Without PASSWORD the entrypoint must refuse at once (exit 1), not start the desktop
-            timeout 120 docker run --rm --platform "$platform" "$REF" > /dev/null 2>&1 || status=$?
-            if [ "$status" != 1 ]; then
-              echo "::error::$platform: without PASSWORD the image should exit 1 at once; it exited $status"
-              return 1
-            fi
-            docker run -d --name desktop --platform "$platform" -e PASSWORD=smoke-test -p 3000:3000 --shm-size 1g "$REF"
-            for _ in $(seq 1 "$tries"); do
-              code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/ || true)
-              if [ "$code" = 401 ]; then
-                authed=$(curl -s -o /dev/null -w '%{http_code}' -u ashigaru:smoke-test http://localhost:3000/ || true)
-                if [ "$authed" = 200 ]; then
-                  echo "$platform: login required, and accepted: $code then $authed"
-                  docker rm -f desktop > /dev/null
-                  return 0
-                fi
+          platform="$PLATFORMS"
+          docker buildx bake -f image/docker-bake.hcl --load image
+          # Without PASSWORD the entrypoint must refuse at once (exit 1), not start the desktop
+          status=0
+          timeout 120 docker run --rm "$REF" > /dev/null 2>&1 || status=$?
+          if [ "$status" != 1 ]; then
+            echo "::error::$platform: without PASSWORD the image should exit 1 at once; it exited $status"
+            exit 1
+          fi
+          docker run -d --name desktop -e PASSWORD=smoke-test -p 3000:3000 --shm-size 1g "$REF"
+          for _ in $(seq 1 100); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/ || true)
+            if [ "$code" = 401 ]; then
+              authed=$(curl -s -o /dev/null -w '%{http_code}' -u ashigaru:smoke-test http://localhost:3000/ || true)
+              if [ "$authed" = 200 ]; then
+                echo "$platform: login required, and accepted: $code then $authed"
+                docker rm -f desktop > /dev/null
+                exit 0
               fi
-              sleep 3
-            done
-            docker logs desktop | tail -n 50
-            echo "::error::$platform: the desktop did not come up behind its login on port 3000"
-            return 1
-          }
-          IFS=, read -ra targets <<< "$PLATFORMS"
-          for platform in "${targets[@]}"; do
-            # Emulated arm64 starts several times slower
-            if [ "$platform" = linux/amd64 ]; then tries=60; else tries=200; fi
-            check "$platform" "$tries"
+            fi
+            sleep 3
           done
+          docker logs desktop | tail -n 50
+          echo "::error::$platform: the desktop did not come up behind its login on port 3000"
+          exit 1
 
-      - name: Push
-        id: push
-        if: steps.release.outputs.skip == 'false'
-        env:
-          SOURCE: source
-          IMAGE: ${{ steps.release.outputs.image }}
-          TAG: ${{ steps.release.outputs.image_tag }}
-          VERSION: ${{ steps.release.outputs.version }}
-          REVISION: ${{ steps.source.outputs.commit }}
-          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
-          PLATFORMS: ${{ steps.source.outputs.platforms }}
+      # Pushed by digest only: the merge job puts the tag on the index of every platform
+      - name: Push by digest
         run: |
-          docker buildx bake -f image/docker-bake.hcl --push --metadata-file "$RUNNER_TEMP/bake.json" image
+          docker buildx bake -f image/docker-bake.hcl image \
+            --set image.tags= \
+            --set "image.output=type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file "$RUNNER_TEMP/bake.json"
           digest=$(jq -r '.image["containerimage.digest"]' "$RUNNER_TEMP/bake.json")
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest in the bake metadata"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/digests"
+          echo "$digest" > "$RUNNER_TEMP/digests/${{ matrix.name }}"
+          echo "$PLATFORMS: ${IMAGE}@${digest}"
+
+      - name: Keep the digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.name }}
+          path: ${{ runner.temp }}/digests/${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.skip == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: write
+      issues: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Collect the digests
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Tag the image
+        id: push
+        env:
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          TAG: ${{ needs.prepare.outputs.image_tag }}
+          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
+        run: |
+          IFS=, read -ra targets <<< "$PLATFORMS"
+          sources=()
+          for platform in "${targets[@]}"; do
+            name="${platform#linux/}"
+            digest=$(cat "$RUNNER_TEMP/digests/$name")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $platform"; exit 1; }
+            sources+=("${IMAGE}@${digest}")
+          done
+          docker buildx imagetools create -t "${IMAGE}:${TAG}" "${sources[@]}"
+          digest=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for ${IMAGE}:${TAG}"; exit 1; }
+          # Every platform built must be in what the tag now names
+          for platform in "${targets[@]}"; do
+            docker buildx imagetools inspect "${IMAGE}:${TAG}@${digest}" --format '{{json .Manifest}}' \
+              | jq -e --arg os "${platform%%/*}" --arg arch "${platform#*/}" \
+                  '[.manifests[]? | select(.platform.os == $os and .platform.architecture == $arch)] | length == 1' > /dev/null \
+              || { echo "::error::${IMAGE}:${TAG} has no $platform image"; exit 1; }
+          done
           echo "reference=${IMAGE}:${TAG}@${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Open the pull request
-        if: steps.release.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           REFERENCE: ${{ steps.push.outputs.reference }}
-          TAG: ${{ steps.release.outputs.tag }}
-          VERSION: ${{ steps.release.outputs.version }}
-          REVISION: ${{ steps.release.outputs.revision }}
-          BRANCH: ${{ steps.release.outputs.branch }}
-          IMAGE_TAG: ${{ steps.release.outputs.image_tag }}
-          PLATFORMS: ${{ steps.source.outputs.platforms }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          IMAGE_TAG: ${{ needs.prepare.outputs.image_tag }}
+          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
         run: |
           arm64=""
           case "$PLATFORMS" in *linux/arm64*) arm64="--arm64" ;; esac
@@ -257,7 +341,7 @@ jobs:
           ${REFERENCE}
           \`\`\`
 
-          Platforms: \`${PLATFORMS}\`. The build verified the release signature and checksums, and the image started and asked for its login on each (arm64 under emulation).
+          Platforms: \`${PLATFORMS}\`. The build verified the release signature and checksums, and the image started and asked for its login on each, on a runner of its own architecture.
 
           - [ ] Write \`releaseNotes\` in \`ashigaru-desktop/umbrel-app.yml\`: what a user notices, then the link.
           - [ ] The image's package on GHCR is public (needed once, after the first push).
@@ -277,7 +361,6 @@ jobs:
           fi
 
       - name: Summary
-        if: steps.release.outputs.skip == 'false'
         env:
           REFERENCE: ${{ steps.push.outputs.reference }}
         run: |
