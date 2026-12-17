@@ -5,7 +5,7 @@ storage:
 category: bitcoin
 name: Ashigaru Desktop
 icon: https://raw.githubusercontent.com/linkinparkrulz/ashigaru-desktop-startos/HEAD/icon.png
-version: "1.5.1"
+version: "2.0.1"
 tagline: The Ashigaru Bitcoin wallet, on your Umbrel, in your browser
 description: >-
   Ashigaru Desktop is a privacy-first Bitcoin wallet built around Whirlpool coinjoin:
@@ -24,12 +24,8 @@ description: >-
   internet through its own built-in Tor.
 
 
-  Requires an x86_64 Umbrel (Umbrel Home or a PC). Ashigaru does not publish a Linux
-  build for ARM, so Raspberry Pi is not supported.
-
-
   Updates come as new versions of this app; the wallet's own update check is turned off.
-releaseNotes: "Ashigaru Desktop 1.5.1. Release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v1.5.1"
+releaseNotes: "Ashigaru Desktop 2.0.1. Release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.0.1"
 developer: Ashigaru
 website: https://ashigaru.rs
 dependencies: []
