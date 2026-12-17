@@ -25,9 +25,26 @@ description: >-
 
 
   Updates come as new versions of this app; the wallet's own update check is turned off.
-releaseNotes: "Ashigaru Desktop 2.0.1. Release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.0.1"
-developer: Ashigaru
-website: https://ashigaru.rs
+releaseNotes: >-
+  Ashigaru Desktop 2.0.1. Back up your wallet and seed words before updating.
+
+
+  - Runs on Arm Umbrels (Raspberry Pi) as well as x86_64.
+
+  - Swap Bitcoin for Monero from a Badbank coin or Postmix change. Swaps are off until you turn them on in Settings → Swaps.
+
+  - With "Load recent wallets" on, wallets left open reopen when the app restarts. Unlock password-protected wallets when asked to resume mixing.
+
+  - If you used one of the old unsigned mainnet server presets, choose a verified Dojo in Dojo Bay or enter your own Private Electrum server after updating.
+
+  - A guided tour, Tools → Sign, and Pair with Sentinel.
+
+  - Privacy: fetching a wallet's avatar sends its PayNym payment code to paynym.rs over Tor.
+
+
+  Full release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.0.1
+developer: linkinparkrulz
+website: https://github.com/linkinparkrulz/ashigaru-desktop
 dependencies: []
 repo: https://github.com/linkinparkrulz/ashigaru-desktop
 support: https://github.com/linkinparkrulz/ashigaru-desktop/issues
