@@ -25,7 +25,22 @@ description: >-
 
 
   Updates come as new versions of this app; the wallet's own update check is turned off.
-releaseNotes: "Ashigaru Desktop 2.1.0. Release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.1.0"
+releaseNotes: >-
+  Ashigaru Desktop 2.1.0.
+
+
+  - New wallets get a PayNym, as in Ashigaru Mobile. When online with Tor, Ashigaru registers a PayNym at paynym.rs for wallets made from a new seed. Restoring a wallet does not create one.
+
+  - If your wallet has no PayNym, open Tools → PayNym and choose Create PayNym. The "Claim your PayNym" link under the wallet's name only appears for an existing, unclaimed PayNym.
+
+  - The swap engine is eigenwallet 5.2.0: maker quotes are fresher.
+
+  - The browser desktop defaults to 15 frames per second to reduce CPU use. You can raise it to 30 in the Selkies sidebar. Audio starts off, and gamepads are disabled.
+
+  - Privacy: a PayNym's name, picture and payment code are public at paynym.rs as soon as it is created, even before you claim it. Ashigaru does not send your balance, addresses or transactions to that directory.
+
+
+  Full release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.1.0
 developer: linkinparkrulz
 website: https://github.com/linkinparkrulz/ashigaru-desktop
 dependencies: []
