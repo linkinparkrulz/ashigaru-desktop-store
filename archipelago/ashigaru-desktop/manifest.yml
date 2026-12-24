@@ -1,7 +1,7 @@
 app:
   id: ashigaru-desktop
   name: Ashigaru Desktop
-  version: 2.0.1
+  version: 2.1.0
   # Release tooling (scripts/check-upstream-releases.py) watches these releases. The image below is built from
   # the StartOS package's release of them by github.com/linkinparkrulz/ashigaru-desktop-store (publish-image.yml).
   upstream:
@@ -12,7 +12,7 @@ app:
   container:
     # The StartOS package's image: the signed Ashigaru Linux release inside a LinuxServer Selkies desktop.
     # x86_64 only, like Archipelago's installer. It refuses to start without PASSWORD.
-    image: ghcr.io/linkinparkrulz/ashigaru-desktop:2.0.1-0@sha256:c8db336000fd8b1d8efecb48900738c2d36b30d371c5a82ee1beb275ecf8e0e2
+    image: ghcr.io/linkinparkrulz/ashigaru-desktop:2.1.0-0@sha256:5b7b95aeadc8c705aa7282b9413e2fbc7146abe8b5d44a8acb00d3c523593b56
     pull_policy: if-not-present
     # Ashigaru reaches the internet through its own Tor, so it needs outbound access; it talks to no other app here
     network: pasta

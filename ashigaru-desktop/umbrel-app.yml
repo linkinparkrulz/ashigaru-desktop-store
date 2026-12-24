@@ -5,7 +5,7 @@ storage:
 category: bitcoin
 name: Ashigaru Desktop
 icon: https://raw.githubusercontent.com/linkinparkrulz/ashigaru-desktop-startos/HEAD/icon.png
-version: "2.0.1"
+version: "2.1.0"
 tagline: The Ashigaru Bitcoin wallet, on your Umbrel, in your browser
 description: >-
   Ashigaru Desktop is a privacy-first Bitcoin wallet built around Whirlpool coinjoin:
@@ -26,23 +26,21 @@ description: >-
 
   Updates come as new versions of this app; the wallet's own update check is turned off.
 releaseNotes: >-
-  Ashigaru Desktop 2.0.1. Back up your wallet and seed words before updating.
+  Ashigaru Desktop 2.1.0.
 
 
-  - Runs on Arm Umbrels (Raspberry Pi) as well as x86_64.
+  - New wallets get a PayNym, as in Ashigaru Mobile. When online with Tor, Ashigaru registers a PayNym at paynym.rs for wallets made from a new seed. Restoring a wallet does not create one.
 
-  - Swap Bitcoin for Monero from a Badbank coin or Postmix change. Swaps are off until you turn them on in Settings → Swaps.
+  - If your wallet has no PayNym, open Tools → PayNym and choose Create PayNym. The "Claim your PayNym" link under the wallet's name only appears for an existing, unclaimed PayNym.
 
-  - With "Load recent wallets" on, wallets left open reopen when the app restarts. Unlock password-protected wallets when asked to resume mixing.
+  - The swap engine is eigenwallet 5.2.0: maker quotes are fresher.
 
-  - If you used one of the old unsigned mainnet server presets, choose a verified Dojo in Dojo Bay or enter your own Private Electrum server after updating.
+  - The browser desktop defaults to 15 frames per second to reduce CPU use. You can raise it to 30 in the Selkies sidebar. Audio starts off, and gamepads are disabled.
 
-  - A guided tour, Tools → Sign, and Pair with Sentinel.
-
-  - Privacy: fetching a wallet's avatar sends its PayNym payment code to paynym.rs over Tor.
+  - Privacy: a PayNym's name, picture and payment code are public at paynym.rs as soon as it is created, even before you claim it. Ashigaru does not send your balance, addresses or transactions to that directory.
 
 
-  Full release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.0.1
+  Full release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.1.0
 developer: linkinparkrulz
 website: https://github.com/linkinparkrulz/ashigaru-desktop
 dependencies: []
