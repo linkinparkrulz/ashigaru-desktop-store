@@ -25,7 +25,20 @@ description: >-
 
 
   Updates come as new versions of this app; the wallet's own update check is turned off.
-releaseNotes: "Ashigaru Desktop 2.1.1. Release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.1.1"
+releaseNotes: >-
+  Ashigaru Desktop 2.1.1. If you use swaps, update now: versions 2.0.0, 2.0.1 and 2.1.0 have a bug that could make a swap miss its refund and lose the BTC in it.
+
+
+  - The bug: if one of the public Monero nodes you ticked stopped answering, the swap stopped watching the refund deadline. Ashigaru now keeps watching, and cancels and refunds the swap when the deadline passes.
+
+  - If a swap is stuck now after the maker locked its Monero, install this update, then check that swaps are on in Settings → Swaps. About 5 hours after your BTC was locked, Ashigaru can cancel the swap and refund it.
+
+  - If you can't update yet, restart the app from Umbrel about 5 hours after your BTC was locked, with swaps left on. Closing the browser tab does not restart it.
+
+  - Don't leave a stuck swap: about 24 hours after the maker cancels it, the maker can claim your BTC.
+
+
+  Full release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.1.1
 developer: linkinparkrulz
 website: https://github.com/linkinparkrulz/ashigaru-desktop
 dependencies: []
