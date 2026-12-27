@@ -5,7 +5,7 @@ storage:
 category: bitcoin
 name: Ashigaru Desktop
 icon: https://raw.githubusercontent.com/linkinparkrulz/ashigaru-desktop-startos/HEAD/icon.png
-version: "2.1.0"
+version: "2.1.1"
 tagline: The Ashigaru Bitcoin wallet, on your Umbrel, in your browser
 description: >-
   Ashigaru Desktop is a privacy-first Bitcoin wallet built around Whirlpool coinjoin:
@@ -26,21 +26,19 @@ description: >-
 
   Updates come as new versions of this app; the wallet's own update check is turned off.
 releaseNotes: >-
-  Ashigaru Desktop 2.1.0.
+  Ashigaru Desktop 2.1.1. If you use swaps, update now: versions 2.0.0, 2.0.1 and 2.1.0 have a bug that could make a swap miss its refund and lose the BTC in it.
 
 
-  - New wallets get a PayNym, as in Ashigaru Mobile. When online with Tor, Ashigaru registers a PayNym at paynym.rs for wallets made from a new seed. Restoring a wallet does not create one.
+  - The bug: if one of the public Monero nodes you ticked stopped answering, the swap stopped watching the refund deadline. Ashigaru now keeps watching, and cancels and refunds the swap when the deadline passes.
 
-  - If your wallet has no PayNym, open Tools → PayNym and choose Create PayNym. The "Claim your PayNym" link under the wallet's name only appears for an existing, unclaimed PayNym.
+  - If a swap is stuck now after the maker locked its Monero, install this update, then check that swaps are on in Settings → Swaps. About 5 hours after your BTC was locked, Ashigaru can cancel the swap and refund it.
 
-  - The swap engine is eigenwallet 5.2.0: maker quotes are fresher.
+  - If you can't update yet, restart the app from Umbrel about 5 hours after your BTC was locked, with swaps left on. Closing the browser tab does not restart it.
 
-  - The browser desktop defaults to 15 frames per second to reduce CPU use. You can raise it to 30 in the Selkies sidebar. Audio starts off, and gamepads are disabled.
-
-  - Privacy: a PayNym's name, picture and payment code are public at paynym.rs as soon as it is created, even before you claim it. Ashigaru does not send your balance, addresses or transactions to that directory.
+  - Don't leave a stuck swap: about 24 hours after the maker cancels it, the maker can claim your BTC.
 
 
-  Full release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.1.0
+  Full release notes: https://github.com/linkinparkrulz/ashigaru-desktop/releases/tag/v2.1.1
 developer: linkinparkrulz
 website: https://github.com/linkinparkrulz/ashigaru-desktop
 dependencies: []
